@@ -1,190 +1,182 @@
-# VPg06 — Персональный AI-ассистент
+# VPg07 — Search Your Data Telegram Bot
 
-## О проекте
+Telegram RAG-бот для поиска и ответов на вопросы по документам пользователя.
+Пользователь загружает файл (PDF, DOCX и др.), бот извлекает текст, создаёт
+embeddings, сохраняет фрагменты в Pinecone и отвечает на вопросы по содержимому
+документов с учётом изоляции данных между пользователями.
 
 Учебный проект курса AI-консалтинг.
 
-Персональный Telegram-ассистент, созданный на Haystack.
-Ассистент использует:
-- ProxyAPI как OpenAI-compatible API;
-- Pinecone для долговременной векторной памяти;
-- cosine similarity для фильтрации смысловых дублей;
-- PyTelegramBotAPI для Telegram-интерфейса;
-- внешние API-инструменты для фактов, погоды и изображений.
-
 ## Возможности
 
-- сохранение только оригинальных сообщений пользователя в Pinecone;
-- персональная память с фильтрацией по user_id;
-- metadata type=user_message;
-- поиск релевантного контекста предыдущих сообщений;
-- cosine similarity и защита от смысловых дубликатов;
-- Haystack Agent для текстовых запросов;
-- CatFactTool: случайный факт о кошках;
-- WeatherTool: актуальная погода для указанного города;
-- DogImageTool: получение случайной фотографии собаки;
-- DogImageAnalyzerTool: анализ картинки через мультимодальную модель;
-- отправка изображения собаки в Telegram вместе с AI-caption;
-- /start;
-- /help;
-- /clear;
-- безопасное логирование без ключей и токенов.
+- загрузка документов прямо в чат Telegram (как Document);
+- извлечение текста и разбиение на фрагменты (chunking) через Docling;
+- создание embeddings через OpenAI-compatible API (ProxyAPI);
+- хранение фрагментов в Pinecone в отдельном namespace;
+- автоматическое краткое резюме документа после загрузки;
+- ответы на вопросы по загруженным документам (RAG);
+- изоляция данных: поиск выполняется только по документам текущего пользователя;
+- команды `/start`, `/help`, `/clear`;
+- безопасное логирование без ключей, токенов и содержимого документов.
+
+## Поддерживаемые форматы
+
+- PDF (`.pdf`)
+- DOCX (`.docx`)
+- PPTX (`.pptx`)
+- XLSX (`.xlsx`)
+- HTML (`.html`, `.htm`)
+- Markdown (`.md`)
+- TXT (`.txt`)
 
 ## Архитектура
 
+Проект состоит из двух частей:
+
+- `hay_v2_bot/` — актуальный бот поиска по документам (VPg07);
+- `bot.py`, `hay/` — предыдущая версия с персональной памятью (не является частью функциональности VPg07).
+
+### Последовательность обработки
+
 ```
-Telegram user
-→ bot.py
-→ HaystackPersonalAssistant
-→ Context Saver / Context Retriever
-→ Pinecone namespace vpg06-personal-assistant
-→ ProxyAPI / OpenAI-compatible models
+Загрузка документа:
+Telegram (document) → скачивание во временный файл → Docling → chunking
+→ embeddings (ProxyAPI) → Pinecone upsert → summary → Telegram
 
-Cat fact request
-→ Haystack Agent
-→ CatFactTool
-→ Cat Facts API
-
-Weather request
-→ Haystack Agent
-→ WeatherTool
-→ Open-Meteo API
-
-Dog image request
-→ DogImageTool
-→ Dog CEO API
-→ DogImageAnalyzerTool
-→ ProxyAPI vision analysis
-→ Telegram photo + caption
+Вопрос пользователя:
+Telegram (текст) → query embedding (ProxyAPI) → Pinecone retrieval
+(фильтр по Telegram user_id) → контекст → LLM-ответ (ProxyAPI) → Telegram
 ```
 
-Краткое объяснение:
-- `bot.py` — пользовательский Telegram-интерфейс;
-- `hay/assistant.py` — Haystack-агент, context memory и tools;
-- векторная память хранит только user_message;
-- результаты tools, ответы бота, URL изображений и caption не записываются в Pinecone;
-- `/clear` удаляет только записи текущего Telegram-пользователя;
-- используется отдельный namespace VPg06.
+### Ключевые параметры
+
+| Параметр | Значение |
+|---|---|
+| Pinecone namespace документов | `vpg07-user-documents` |
+| Размерность embeddings | 1536 |
+| Изоляция retrieval | фильтр по Telegram `user_id` + `source_type=uploaded_document` |
+| Максимальный размер файла | 20 МБ |
+| Количество фрагментов на запрос (top_k) | 5 |
 
 ## Структура проекта
 
-| Файл | Назначение |
-|---|---|
-| `bot.py` | Telegram-бот на PyTelegramBotAPI, обработка сообщений и команд |
-| `hay/__init__.py` | Пакет Haystack-ассистента |
-| `hay/assistant.py` | HaystackPersonalAssistant: Agent, tools, Pinecone memory, dog workflow |
-| `requirements.txt` | Зависимости Python-проекта |
-| `.env.example` | Шаблон переменных окружения |
-| `.gitignore` | Исключает секреты и временные файлы из Git |
-| `README.md` | Документация проекта |
+```
+VPg07-search-your-data/
+├── hay_v2_bot/                  # VPg07 — бот поиска по документам
+│   ├── main.py                  # Точка входа
+│   ├── config.py                # Конфигурация из .env (lazy-loading)
+│   ├── bot/
+│   │   └── telegram_bot.py      # Telegram-бот: команды, файлы, вопросы
+│   ├── components/
+│   │   ├── docling_converter.py # Извлечение текста и chunking (Docling)
+│   │   ├── document_store.py    # Pinecone: upsert и retrieval документов
+│   │   ├── file_handler.py      # Валидация файлов, безопасные temp-пути
+│   │   └── summarizer.py        # Краткое резюме документа
+│   └── pipelines/
+│       ├── ingestion_pipeline.py   # Файл → chunks → embeddings → Pinecone
+│       └── generation_pipeline.py  # Вопрос → retrieval → LLM-ответ
+├── bot.py                       # Предыдущая версия бота (персональная память)
+├── hay/                         # Модули предыдущей версии
+├── pinecone_manager.py          # Управление Pinecone
+├── requirements.txt             # Зависимости
+└── .env.example                 # Шаблон переменных окружения
+```
 
-## Установка
+## Технологический стек
+
+- Python
+- [Haystack](https://github.com/deepset-ai/haystack) (`haystack-ai`) — pipelines, embeddings, генерация
+- `pinecone-haystack` — интеграция Haystack с Pinecone
+- [Docling](https://github.com/DS4SD/docling) (`docling-haystack`) — извлечение текста из PDF/DOCX
+- Pinecone — векторная база данных
+- ProxyAPI — OpenAI-compatible API (embeddings и chat)
+- pyTelegramBotAPI — Telegram-интерфейс
+- python-dotenv — загрузка конфигурации
+- loguru, requests
+
+## Установка и запуск (Windows PowerShell)
 
 ```powershell
-git clone https://github.com/olegtitov2074-max/VPg06-personal-assistant.git
-cd VPg06-personal-assistant
+git clone https://github.com/olegtitov2074-max/VPg07-search-your-data.git
+cd VPg07-search-your-data
+
 python -m venv .venv
 .venv\Scripts\Activate.ps1
+
 pip install -r requirements.txt
 ```
 
-## Настройка окружения
-
-Создайте локальный файл `.env` на основе `.env.example`.
-
-Перечислите только названия переменных:
-- `PROXYAPI_KEY`
-- `LLM_BASE_URL`
-- `EMBEDDING_MODEL`
-- `CHAT_MODEL`
-- `PINECONE_API_KEY`
-- `PINECONE_INDEX_NAME`
-- `PINECONE_MEMORY_NAMESPACE`
-- `TELEGRAM_BOT_TOKEN`
-
-Объясни:
-- `PROXYAPI_KEY` и `LLM_BASE_URL` используются для OpenAI-compatible ProxyAPI;
-- `EMBEDDING_MODEL` используется для embeddings;
-- `CHAT_MODEL` используется для текстовых ответов и анализа изображения;
-- `PINECONE_MEMORY_NAMESPACE` по умолчанию равен `vpg06-personal-assistant`;
-- `.env` не должен попадать в Git.
-
-## Запуск
+Запуск:
 
 ```powershell
-python bot.py
+python -m hay_v2_bot.main
 ```
 
 Бот останавливается комбинацией Ctrl+C.
 
-## Команды и примеры
+## Настройка окружения
 
-| Команда или запрос | Результат |
+Создайте файл `.env` в корне проекта на основе `.env.example` со следующими
+переменными (значения указывайте только локально, `.env` не должен попадать в Git):
+
+| Переменная | Назначение |
 |---|---|
-| `/start` | Приветствие и описание возможностей |
-| `/help` | Примеры запросов |
-| `/clear` | Запрос на очистку памяти текущего пользователя |
-| `Расскажи случайный факт о кошках` | Вызов CatFactTool |
-| `Какая погода в Москве?` | Вызов WeatherTool |
-| `Покажи случайную собаку и расскажи о породе` | Фото собаки и AI-caption |
-| `Я изучаю AI-консалтинг` | Сохранение пользовательского контекста |
-| `О чём я говорил ранее?` | Ответ с учётом памяти Pinecone |
+| `PROXYAPI_KEY` | Ключ ProxyAPI (embeddings и chat) |
+| `LLM_BASE_URL` | Base URL OpenAI-compatible endpoint |
+| `EMBEDDING_MODEL` | Модель embeddings |
+| `CHAT_MODEL` | Модель для генерации ответов и резюме |
+| `PINECONE_API_KEY` | Ключ Pinecone |
+| `PINECONE_INDEX_NAME` | Имя Pinecone index |
+| `PINECONE_MEMORY_NAMESPACE` | Namespace памяти предыдущей версии |
+| `PINECONE_DOCUMENTS_NAMESPACE` | Namespace загруженных документов (`vpg07-user-documents`) |
+| `TELEGRAM_BOT_TOKEN` | Токен Telegram-бота |
 
-## Проверка работы
+## Инструкция пользователя
 
-1. Проверка dimension embedding и Pinecone index:
-- index metric = cosine;
-- dimension = 1536.
+1. Отправьте боту команду `/start` — бот расскажет о своих возможностях.
+2. Отправьте документ (PDF, DOCX и т.д.) как **Document** (файл, а не фото).
+3. Дождитесь сообщений: подтверждение приёма файла, затем статус
+   «Готово» и краткое резюме документа.
+4. Задайте вопрос по содержимому документа обычным текстом — бот ответит
+   на основе найденных фрагментов.
+5. `/help` — справка по форматам и сценариям.
+6. `/clear` — см. ограничение ниже.
 
-2. Проверка semantic memory:
-- «Я изучаю AI-консалтинг» → inserted;
-- «Я обучаюсь AI-консалтингу» → skipped;
-- similarity score около 0.92.
+## Privacy и data isolation
 
-3. Проверка Pinecone retrieval:
-- результат фильтруется по user_id;
-- используются только документы type=user_message.
+- Retrieval всегда ограничен документами конкретного Telegram `user_id`:
+  фильтр по `meta.user_id` и `meta.source_type=uploaded_document`.
+- Документы разных пользователей не смешиваются: пользователь не получит
+  фрагменты из чужих загрузок.
+- Содержимое документов, embeddings и ключи не логируются.
+- Временные файлы удаляются сразу после обработки.
 
-4. Проверка CatFactTool:
-- Agent вызывает внешний API;
-- в логах CatFactTool invoked / completed.
+## Ограничение /clear
 
-5. Проверка WeatherTool:
-- Agent вызывает геокодирование и Weather API;
-- в логах WeatherTool invoked / completed.
+В VPg07 команда `/clear` **не удаляет** ранее загруженные документы
+из Pinecone. Загруженные фрагменты остаются доступными для поиска.
+Очистка диалогового контекста доступна в предыдущей версии бота (`bot.py`).
 
-6. Проверка Dog Image workflow:
-- DogImageTool получает URL;
-- DogImageAnalyzerTool анализирует изображение;
-- has_image_url=True;
-- has_image_caption=True.
+## Troubleshooting
 
-## Безопасность и ограничения
+| Проблема | Решение |
+|---|---|
+| Бот не запускается | Проверьте `TELEGRAM_BOT_TOKEN` в `.env` |
+| Ошибка embeddings или генерации | Проверьте `PROXYAPI_KEY` и `LLM_BASE_URL` |
+| Ошибка сохранения или поиска | Проверьте `PINECONE_API_KEY`, `PINECONE_INDEX_NAME` и что index существует |
+| «Файл не поддерживается» | Убедитесь, что расширение входит в список поддерживаемых форматов |
+| Дублирующиеся фрагменты | Не загружайте один и тот же документ повторно — каждый запуск ingestion создаёт новые chunks в Pinecone |
 
-- `.env` игнорируется Git;
-- ключи и токены не выводятся в логах;
-- Pinecone retrieval фильтруется по user_id;
-- `/clear` удаляет только записи текущего пользователя;
-- bot_response и tool outputs не сохраняются в памяти;
-- cosine similarity определяет близость темы, но может не различать смысловые противоположности, например:
-«Я хочу полететь на Марс» и «Я не хочу полететь на Марс».
+## Статус тестирования
 
-## Технологии
+Проект прошёл ручное end-to-end тестирование:
 
-- Python
-- Haystack
-- Pinecone
-- `pinecone-haystack`
-- OpenAI Python SDK
-- ProxyAPI
-- PyTelegramBotAPI
-- Loguru
-- requests
-- Cat Facts API
-- Open-Meteo
-- Dog CEO API
-
-## Статус
-
-Учебный проект курса AI-консалтинг.
-Реализованы Haystack-персональный ассистент, векторная память Pinecone, внешние tools и Telegram-интерфейс.
+- ✅ `/start` — приветствие отправляется;
+- ✅ `/help` — справка отправляется;
+- ✅ `/clear` — ответ отправляется (документы не удаляются);
+- ✅ загрузка PDF — скачивание, Docling-извлечение и chunking;
+- ✅ embeddings через ProxyAPI;
+- ✅ Pinecone upsert фрагментов;
+- ✅ summary документа;
+- ✅ Pinecone retrieval с изоляцией по user_id;
+- ✅ RAG-ответ на вопрос по ранее загруженному документу.
